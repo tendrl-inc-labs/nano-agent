@@ -160,24 +160,26 @@ jobs:
           echo "::error::and add repo:tendrl-inc-labs/nano-agent:* to public_tools_writer_subjects."
           exit 1
 
+      # Only a version tag publishes. A main push (or a manual run) builds and
+      # checks everything above and uploads nothing: it used to sync to
+      # nano-agent/latest/, so every merge replaced the download the docs link
+      # with an unreleased build, between releases and without a version.
       - name: Configure AWS credentials (OIDC)
-        if: ${{ vars.PUBLIC_TOOLS_BUCKET != '' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && vars.PUBLIC_TOOLS_BUCKET != '' }}
         uses: aws-actions/configure-aws-credentials@v5
         with:
           role-to-assume: ${{ secrets.PUBLIC_TOOLS_UPLOAD_ROLE }}
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: Upload to public tools bucket
-        if: ${{ vars.PUBLIC_TOOLS_BUCKET != '' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && vars.PUBLIC_TOOLS_BUCKET != '' }}
         run: |
           set -euo pipefail
           aws s3 sync dist/ \
             "s3://${{ vars.PUBLIC_TOOLS_BUCKET }}/nano-agent/${TOOL_VERSION}/" \
             --delete --no-progress
           # A tag also refreshes "latest" so the docs' /latest/ links track the
-          # newest immutable release rather than the last main build.
-          if [[ "${TOOL_VERSION}" != "latest" ]]; then
-            aws s3 sync dist/ \
-              "s3://${{ vars.PUBLIC_TOOLS_BUCKET }}/nano-agent/latest/" \
-              --delete --no-progress
-          fi
+          # newest release.
+          aws s3 sync dist/ \
+            "s3://${{ vars.PUBLIC_TOOLS_BUCKET }}/nano-agent/latest/" \
+            --delete --no-progress
