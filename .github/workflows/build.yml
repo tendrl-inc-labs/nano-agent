@@ -3,11 +3,14 @@ name: Build
 on:
   push:
     branches: [main, develop, cli]
+    # A version tag is the only thing that publishes a GitHub release, the same
+    # rule release.yml follows for the tools bucket.
+    tags: ['v*.*.*']
   pull_request:
     branches: [main, develop, cli]
 
-# Read-only by default. Only the release job, which runs on a push to main and
-# never for a pull request, can write (it creates the GitHub release).
+# Read-only by default. Only the release job, which runs on a pushed version tag
+# and never for a branch or a pull request, can write (it creates the release).
 permissions:
   contents: read
 
@@ -24,8 +27,15 @@ jobs:
       - name: Run tests
         run: go test -v ./...
 
+      # A tag build stamps the tag's version, so the binaries report what the
+      # release is called even if VERSION was not bumped in that commit.
       - name: Build all platforms
-        run: make build-all
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            make build-all VERSION="${GITHUB_REF_NAME#v}"
+          else
+            make build-all
+          fi
 
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -45,37 +55,26 @@ jobs:
 
   release:
     needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    # Only a pushed version tag publishes. Pushes to main used to run this too,
+    # and because the checkout has no tags the "already released?" check never
+    # matched, so every main push re-uploaded the latest release's binaries.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: tendrl-agent-binaries
 
-      - name: Get version
-        id: version
-        run: |
-          VERSION=$(cat VERSION | tr -d '[:space:]')
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          # Check if this tag already exists
-          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Create release
-        if: steps.version.outputs.exists == 'false'
         # Pinned to a commit: this step holds a write token, and a tag can be moved.
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
-          tag_name: v${{ steps.version.outputs.version }}
-          name: Release v${{ steps.version.outputs.version }}
+          tag_name: ${{ github.ref_name }}
+          name: Release ${{ github.ref_name }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             tendrl-agent-linux-amd64
             tendrl-agent-linux-arm64
